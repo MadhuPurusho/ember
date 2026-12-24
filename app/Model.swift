@@ -47,10 +47,15 @@ struct Failure: LocalizedError {
   let message: String
   var errorDescription: String? { message }
 }
+struct AnchorResult: Decodable, Identifiable {
+  let anchor, wins, losses, draws: Int
+  var id: Int { anchor }
+}
 struct Run: Decodable, Identifiable {
   let id, mode, build, machine, player, champion, opponent, state: String
   let wins, losses, draws, total, budget, nodes, ms: Int
   let threads: Int?
+  let anchors: [AnchorResult]?
   let rating, low, high, samples, heldOut: Int?
   let before, after: Double?
   let error: String?
@@ -135,11 +140,70 @@ struct CommunityChampion: Decodable {
   init() {
     do {
       try FileManager.default.createDirectory(at: runsDirectory, withIntermediateDirectories: true)
+      pruneGameArchive()
       try loadBundledCommunityChampion()
     } catch { errorMessage = error.localizedDescription }
     reload()
     check()
     Task { await refreshCommunityChampion() }
+  }
+  private func pruneGameArchive() {
+    let maxSavedHighlights = 8
+    guard
+      let files = try? FileManager.default.contentsOfDirectory(
+        at: runsDirectory, includingPropertiesForKeys: nil
+      ).filter({ $0.pathExtension == "jsonl" }).sorted(by: {
+        $0.lastPathComponent > $1.lastPathComponent
+      })
+    else { return }
+    var available = maxSavedHighlights
+    for file in files {
+      let summaryURL = runsDirectory.appendingPathComponent(
+        file.deletingPathExtension().lastPathComponent + ".json")
+      guard let data = try? Data(contentsOf: file),
+        let summaryData = try? Data(contentsOf: summaryURL),
+        var summary = try? JSONSerialization.jsonObject(with: summaryData) as? [String: Any],
+        summary["state"] as? String != "Running"
+      else { continue }
+
+      var retained: [Data] = []
+      var anchors: [Int: [Int]] = [:]
+      for line in data.split(separator: 10) {
+        guard let game = try? JSONDecoder().decode(GameLog.self, from: Data(line)) else { continue }
+        if game.anchor > 0 {
+          var result = anchors[game.anchor] ?? [0, 0, 0]
+          let index = game.score == 1 ? 0 : game.score == 0.5 ? 1 : 2
+          result[index] += 1
+          anchors[game.anchor] = result
+        }
+        if available > 0 && game.score == 1 && !game.highlight.isEmpty {
+          retained.append(Data(line))
+          available -= 1
+        }
+      }
+      if summary["mode"] as? String == "pool", summary["anchors"] == nil,
+        !anchors.isEmpty
+      {
+        summary["anchors"] = anchors.keys.sorted().map { anchor in
+          let counts = anchors[anchor]!
+          return [
+            "anchor": anchor, "wins": counts[0], "draws": counts[1], "losses": counts[2],
+          ]
+        }
+        if let migrated = try? JSONSerialization.data(
+          withJSONObject: summary, options: [.sortedKeys])
+        {
+          try? migrated.write(to: summaryURL, options: .atomic)
+        }
+      }
+
+      if retained.isEmpty {
+        try? FileManager.default.removeItem(at: file)
+      } else {
+        let compact = retained.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
+        try? Data((compact + "\n").utf8).write(to: file, options: .atomic)
+      }
+    }
   }
   private func writeMarker(_ name: String, _ value: String) throws {
     try Data((value + "\n").utf8).write(
@@ -369,6 +433,7 @@ struct CommunityChampion: Decodable {
           self.process = nil
           self.isRunning = false
           self.stopping = false
+          self.pruneGameArchive()
           self.reload()
           if task.terminationStatus != 0 {
             self.autoTraining = false
