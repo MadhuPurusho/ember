@@ -42,6 +42,22 @@ Ember's current trainer fits 13 interpretable evaluation weights from completed 
 
 Training creates a candidate. It does not replace the champion on its own. Quick check screens it in 24 paired games. Candidates that pass play 128 validation games against the current champion. Ember promotes a candidate only when the approximate 95% lower confidence bound on its Elo difference is above zero. This conservative gate can reject a candidate even when its point estimate is positive.
 
+### Shared community training
+
+The shared champion is `shared/champion.json` in the public GitHub repository. It contains the 13 evaluator weights and a version identifier. It does not contain training games, imported PGNs, personal data, or local run history.
+
+When a local candidate passes Ember's screen and validation, the app automatically offers it to GitHub. It uses the free GitHub CLI (`gh`) already installed and signed in on that computer. The app opens a contributor fork if needed, pushes a new candidate branch, and creates a pull request. If GitHub CLI is missing or not signed in, the candidate remains local; install GitHub CLI and run `gh auth login`, then use **Share champion** in Training. Sharing does not upload the local game logs or PGN.
+
+Every proposed shared champion is checked by GitHub Actions on a free standard runner for this public repository. The candidate gate confirms the JSON schema and that the candidate names the current shared version as its parent, compiles the engine, runs the rules and tactical checks, then plays paired games against the current champion. The same 24-game screen and 128-game confidence gate used locally must pass. A candidate that fails remains a pull request and cannot replace the shared champion.
+
+Passing checks do not merge a candidate. A maintainer reviews and merges the pull request. The app checks the public champion file at startup and when **Sync** is clicked. If the active local champion is still the previous community champion, it advances automatically. If the user has a separate local champion, the app keeps it and offers **Test community**; that version becomes a local candidate and must pass the local gate before replacing the user's champion.
+
+This design has no paid server and does not run a central training service. Training stays on contributors' computers. GitHub stores the approved weights and runs the public candidate checks. Public standard GitHub Actions runners are free under GitHub's current plan rules. The repository does not use secrets for candidate CI, does not auto-merge, and grants the candidate workflow read-only repository access. It uses `pull_request`, not a privileged `pull_request_target` workflow.
+
+The `main` branch requires pull requests and passing **Source checks** and **Candidate validation** statuses. Force pushes and branch deletion are disabled. A maintainer reviews each candidate before merging. This single-owner repository does not require a second approving account, because that would block the owner from merging contributions; add another trusted maintainer before enabling an approval requirement. The `.github/CODEOWNERS` file identifies sensitive workflow, candidate, CI, and sharing paths for review.
+
+Contributors should review the exact files and permissions they approve. Candidate CI executes engine code from a pull request on an isolated runner with no repository secrets; it cannot write the champion. Changes to workflows or engine source still need a maintainer review before they can enter `main`.
+
 ### Benchmarks and ratings
 
 The local engine-pool benchmark plays 72 games against Stockfish 17 at three UCI strength presets: 1,800, 2,400, and 3,000. Games use 12,000 nodes per move and paired openings with colors swapped. The app reports W/D/L, a fitted local rating estimate, and an approximate 95% interval.
@@ -108,6 +124,10 @@ The command-line trainer and app share the same run folder and `active.lock`; do
 | `engine/arena.cpp` | Self-play, PGN fitting, Stockfish games, screening, validation, and pool benchmarks. |
 | `engine/check.cpp` | Rules and position-count checks. |
 | `app/` | SwiftUI dashboard, board, game controls, and process integration. |
+| `shared/champion.json` | Versioned, approved community evaluation weights downloaded by the app. |
+| `.github/workflows/` | Read-only CI and the paired-match community candidate gate. |
+| `ci/validate-community-candidate.py` | Validates candidate schema, weight bounds, and parent version. |
+| `scripts/share-candidate.sh` | Creates a fork branch and pull request after local promotion. |
 | `tools/Icon.swift` | Generates the macOS app icon. |
 | `opponents/stockfish/` | Stockfish setup notes and license text; the executable is intentionally not tracked. |
 | `Runs/` | Local run summaries, game logs, candidate weights, champion marker, and benchmark history. |
@@ -116,7 +136,7 @@ The command-line trainer and app share the same run folder and `active.lock`; do
 
 Each run writes a JSON summary and a JSONL game log. Training runs that fit weights also write a `.weights` file and metadata tying the candidate to its parent champion and build. `candidate`, `screened`, and `champion` are small marker files used by the app and runner.
 
-`Runs/`, `build/`, and `Ember.app/` are local generated state and are excluded from Git. A fresh checkout starts with an empty `Runs/`; the app creates it when launched. Existing run history is not needed to build or run the source project.
+`Runs/`, `build/`, and `Ember.app/` are local generated state and are excluded from Git. A fresh checkout starts with an empty `Runs/`; the app seeds it with the checked-in community champion and checks GitHub for a newer approved version. Existing run history is not needed to build or run the source project.
 
 ## Engine design and current limitations
 

@@ -187,6 +187,35 @@ struct Training: View {
         "Self-play and Stockfish training each use 200 games. Self-play spreads games across up to 15 CPU workers. Candidates still have to pass engine matches."
       ).note()
       Divider()
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Community training").font(.headline)
+          Text(lab.communityStatus).note()
+          if !lab.shareStatus.isEmpty { Text(lab.shareStatus).note() }
+        }
+        Spacer()
+        Button {
+          Task { await lab.refreshCommunityChampion() }
+        } label: {
+          Label("Sync", systemImage: "arrow.clockwise")
+        }.disabled(lab.isRunning || lab.sharingChampion)
+        if lab.communityChampion != nil && lab.championID != lab.communityChampion?.version {
+          Button {
+            lab.importCommunityChampion()
+          } label: {
+            Label("Test community", systemImage: "arrow.down.circle")
+          }.disabled(lab.isRunning)
+        }
+        if lab.canShareChampion {
+          Button {
+            lab.shareCurrentChampion()
+          } label: {
+            Label(
+              lab.sharingChampion ? "Sharing…" : "Share champion", systemImage: "arrow.up.circle")
+          }.disabled(lab.isRunning || lab.sharingChampion)
+        }
+      }
+      Divider()
       Text(
         "Champion   \(lab.championID.isEmpty ? "Base":lab.championID)     /     Candidate   \(lab.hasCandidate ? lab.candidateID:"—")"
       ).monospacedDigit()

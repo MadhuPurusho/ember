@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "version": "community-1",
+  "parent_version": null,
+  "weights": [
+    334,
+    350,
+    494,
+    961,
+    8.5,
+    6.5,
+    -9.5,
+    1.5,
+    29.5,
+    16.5,
+    8.5,
+    2.5,
+    14.5
+  ],
+  "origin": {
+    "kind": "initial-local-champion",
+    "description": "Seed weights from the existing local best before community candidate testing was added."
+  }
+}

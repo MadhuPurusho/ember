@@ -8,6 +8,9 @@ APP := Ember.app/Contents
 all: core $(APP)/MacOS/Ember $(APP)/Info.plist $(APP)/Resources/Ember.icns
 	mkdir -p $(APP)/Resources
 	cp build/arena build/ember build/check $(APP)/Resources/
+	mkdir -p $(APP)/Resources/shared $(APP)/Resources/scripts
+	cp shared/champion.json $(APP)/Resources/shared/champion.json
+	cp scripts/share-candidate.sh $(APP)/Resources/scripts/share-candidate.sh
 	codesign --force --sign - Ember.app
 core: build/arena build/ember build/check
 build/arena: engine/arena.cpp $(HEADERS) engine/main.cpp engine/check.cpp

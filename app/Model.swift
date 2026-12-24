@@ -84,6 +84,12 @@ struct GameLog: Decodable, Identifiable {
   var result: String { score == 1 ? "Win" : score == 0 ? "Loss" : "Draw" }
   var against: String { anchor == 0 ? opponent : "SF 17 · \(anchor)" }
 }
+struct CommunityChampion: Decodable {
+  let schema_version: Int
+  let version: String
+  let parent_version: String?
+  let weights: [Double]
+}
 @MainActor final class Lab: ObservableObject {
   @Published var runs: [Run] = []
   @Published var isRunning = false
@@ -98,6 +104,10 @@ struct GameLog: Decodable, Identifiable {
   @Published var selfPlayWorkers = min(15, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
   @Published var autoTraining = false
   @Published var pgnPath = UserDefaults.standard.string(forKey: "TrainingPGNPath")
+  @Published var communityChampion: CommunityChampion?
+  @Published var communityStatus = "Checking the shared engine…"
+  @Published var shareStatus = ""
+  @Published var sharingChampion = false
   @Published var selected: Run?
   @Published var replay: GameLog?
   @Published var highlights: [GameLog] = []
@@ -112,12 +122,154 @@ struct GameLog: Decodable, Identifiable {
         $0.mode == "validate" && $0.state == "Champion retained" && $0.player == candidateID
       }
   }
+  var communityUpdateAvailable: Bool {
+    guard let communityChampion else { return false }
+    return readRunMarker("community-version") != communityChampion.version
+  }
+  var canShareChampion: Bool {
+    guard let communityChampion, championID != communityChampion.version else { return false }
+    return runs.contains {
+      $0.mode == "validate" && $0.state == "Promoted" && $0.player == championID
+    }
+  }
   init() {
     do {
       try FileManager.default.createDirectory(at: runsDirectory, withIntermediateDirectories: true)
+      try loadBundledCommunityChampion()
     } catch { errorMessage = error.localizedDescription }
     reload()
     check()
+    Task { await refreshCommunityChampion() }
+  }
+  private func writeMarker(_ name: String, _ value: String) throws {
+    try Data((value + "\n").utf8).write(
+      to: runsDirectory.appendingPathComponent(name), options: .atomic)
+  }
+  private func validateCommunityChampion(_ champion: CommunityChampion) throws {
+    guard champion.schema_version == 1,
+      !champion.version.isEmpty,
+      champion.version.count <= 80,
+      champion.version.allSatisfy({
+        $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0))
+      }),
+      champion.weights.count == 13,
+      champion.weights.allSatisfy({ $0.isFinite && abs($0) <= 3000 })
+    else {
+      throw Failure(message: "The community champion file is invalid.")
+    }
+  }
+  private func applyCommunityChampion(_ champion: CommunityChampion, advanceLocalChampion: Bool)
+    throws
+  {
+    try validateCommunityChampion(champion)
+    let weightText = champion.weights.map { String($0) }.joined(separator: " ") + "\n"
+    try Data(weightText.utf8).write(
+      to: runsDirectory.appendingPathComponent(champion.version + ".weights"), options: .atomic)
+
+    let oldCommunityVersion = readRunMarker("community-version")
+    let currentChampion = readRunMarker("champion")
+    if currentChampion.isEmpty {
+      try writeMarker("champion", champion.version)
+      try writeMarker("community-version", champion.version)
+    } else if advanceLocalChampion && champion.version != oldCommunityVersion
+      && champion.parent_version == oldCommunityVersion
+      && !oldCommunityVersion.isEmpty && currentChampion == oldCommunityVersion
+    {
+      try writeMarker("champion", champion.version)
+      try writeMarker("community-version", champion.version)
+    }
+    communityChampion = champion
+    reload()
+  }
+  private func loadBundledCommunityChampion() throws {
+    let file = bundledResources.appendingPathComponent("shared/champion.json")
+    guard let data = try? Data(contentsOf: file) else { return }
+    let champion = try JSONDecoder().decode(CommunityChampion.self, from: data)
+    try applyCommunityChampion(champion, advanceLocalChampion: false)
+  }
+  func refreshCommunityChampion() async {
+    communityStatus = "Checking the shared engine…"
+    guard
+      let url = URL(
+        string: "https://raw.githubusercontent.com/MadhuPurusho/ember/main/shared/champion.json")
+    else {
+      communityStatus = "Shared engine URL is unavailable."
+      return
+    }
+    do {
+      var request = URLRequest(url: url)
+      request.cachePolicy = .reloadIgnoringLocalCacheData
+      request.timeoutInterval = 15
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        throw Failure(message: "GitHub did not return the community champion.")
+      }
+      let champion = try JSONDecoder().decode(CommunityChampion.self, from: data)
+      try applyCommunityChampion(champion, advanceLocalChampion: true)
+      communityStatus =
+        communityUpdateAvailable
+        ? "Community \(champion.version) is ready to test."
+        : "Using community champion \(champion.version)."
+    } catch {
+      communityStatus = "Could not check GitHub. The last downloaded champion is still available."
+    }
+  }
+  func importCommunityChampion() {
+    guard let champion = communityChampion else { return }
+    guard champion.version != championID else {
+      communityStatus = "This community champion is already active."
+      return
+    }
+    do {
+      try Data((champion.weights.map { String($0) }.joined(separator: " ") + "\n").utf8).write(
+        to: runsDirectory.appendingPathComponent(champion.version + ".weights"), options: .atomic)
+      try writeMarker(champion.version + ".parent", championID)
+      try writeMarker("candidate", champion.version)
+      reload()
+      communityStatus =
+        "Community weights are a candidate. Run Quick check and Validate to adopt them locally."
+    } catch {
+      errorMessage = "Could not import the community champion. " + error.localizedDescription
+    }
+  }
+  private func sharePromotedChampion(_ id: String) {
+    guard !sharingChampion else { return }
+    let script = bundledResources.appendingPathComponent("scripts/share-candidate.sh")
+    guard FileManager.default.isExecutableFile(atPath: script.path) else {
+      shareStatus = "Rebuild the app from the repository to enable GitHub sharing."
+      return
+    }
+    sharingChampion = true
+    shareStatus = "Submitting a reviewed candidate pull request…"
+    Task {
+      let result = await Task.detached(priority: .utility) { () -> (Int32, String) in
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path, id, runsDirectory.path, appRoot.path]
+        process.standardOutput = output
+        process.standardError = output
+        do {
+          try process.run()
+          let message = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+          process.waitUntilExit()
+          return (
+            process.terminationStatus, message.trimmingCharacters(in: .whitespacesAndNewlines)
+          )
+        } catch {
+          return (1, error.localizedDescription)
+        }
+      }.value
+      sharingChampion = false
+      shareStatus =
+        result.1.isEmpty
+        ? (result.0 == 0 ? "Candidate sent to GitHub for review." : "GitHub sharing failed.")
+        : result.1
+    }
+  }
+  func shareCurrentChampion() {
+    sharePromotedChampion(championID)
   }
   func reload() {
     do {
@@ -225,6 +377,18 @@ struct GameLog: Decodable, Identifiable {
             let digest = task.arguments?.last
           {
             UserDefaults.standard.set(digest, forKey: "TorchFingerprint")
+          }
+          if task.terminationStatus == 0, mode == "validate",
+            let result = self.runs.first(where: { $0.mode == "validate" }),
+            result.state == "Promoted", result.player == self.championID
+          {
+            if self.communityChampion?.version == self.championID {
+              try? self.writeMarker("community-version", self.championID)
+              self.communityStatus =
+                "Community champion \(self.championID) passed local validation."
+            } else {
+              self.sharePromotedChampion(self.championID)
+            }
           }
           if task.terminationStatus == 0, self.autoTraining {
             switch mode {
