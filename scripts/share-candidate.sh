@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+tool_path="${PATH:-/usr/bin:/bin}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$tool_path"
+
 repo_slug="MadhuPurusho/ember"
 run_id="${1:-}"
 runs_directory="${2:-}"
