@@ -274,17 +274,24 @@ struct Benchmarks: View {
         "Each run pairs the same openings in both colors against Stockfish 17 at 1,800, 2,400 and 3,000. Its strength settings anchor our local scale. Node limits affect their playing strength. Compare runs under the same settings."
       ).note()
       if let r = lab.pool.first {
-        let games = r.games
-        ForEach([1800, 2400, 3000], id: \.self) { level in
-          let group = games.filter { $0.anchor == level }
-          HStack {
-            Text("Preset \(level)").frame(width: 110, alignment: .leading)
-            ProgressView(value: group.reduce(0) { $0 + $1.score } / Double(max(1, group.count)))
-              .tint(sage)
-            Text(
-              "\(group.filter{$0.score==1}.count) W   \(group.filter{$0.score==0.5}.count) D   \(group.filter{$0.score==0}.count) L"
-            ).monospacedDigit().frame(width: 156, alignment: .trailing)
+        if let anchors = r.anchors {
+          ForEach([1800, 2400, 3000], id: \.self) { level in
+            let result = anchors.first { $0.anchor == level }
+            let total = max(1, (result?.wins ?? 0) + (result?.draws ?? 0) + (result?.losses ?? 0))
+            let score = Double(result?.wins ?? 0) + Double(result?.draws ?? 0) / 2
+            HStack {
+              Text("Preset \(level)").frame(width: 110, alignment: .leading)
+              ProgressView(value: score / Double(total)).tint(sage)
+              Text(
+                "\(result?.wins ?? 0) W   \(result?.draws ?? 0) D   \(result?.losses ?? 0) L"
+              ).monospacedDigit().frame(width: 156, alignment: .trailing)
+            }
           }
+        } else {
+          Text(
+            "Per-preset totals were not stored for this older run. New benchmarks keep these counts in the summary."
+          )
+          .note()
         }
       }
     }.tile()

@@ -236,13 +236,17 @@ string weightsText(Weights w) {
 struct Score {
   int wins = 0, losses = 0, draws = 0;
   vector<pair<int, double>> pairs;
-  void add(double x) {
-    if (x == 1)
+  map<int, array<int, 3>> byAnchor;
+  void add(double x, int anchor = 0) {
+    int result = x == 1 ? 0 : x == 0 ? 2 : 1;
+    if (result == 0)
       wins++;
-    else if (x == 0)
+    else if (result == 2)
       losses++;
     else
       draws++;
+    if (anchor > 0)
+      byAnchor[anchor][result]++;
   }
   // Fit expected score against the declared local opponent settings.
   // Invert a Wilson score interval using each opening pair as one trial.
@@ -274,6 +278,18 @@ struct Score {
       out << ",\"rating\":" << round(rating(0)) << ",\"low\":" << floor(rating(-1.96))
           << ",\"high\":" << ceil(rating(1.96));
     }
+    if (!byAnchor.empty()) {
+      out << ",\"anchors\":[";
+      bool first = true;
+      for (const auto &[anchor, result] : byAnchor) {
+        if (!first)
+          out << ',';
+        first = false;
+        out << "{\"anchor\":" << anchor << ",\"wins\":" << result[0]
+            << ",\"draws\":" << result[1] << ",\"losses\":" << result[2] << '}';
+      }
+      out << ']';
+    }
     return out.str();
   }
 };
@@ -285,6 +301,54 @@ string describe(Highlight h) {
   return ",\"highlight\":" + quoteJS(h.kind) + ",\"position\":" + quoteJS(h.before) +
          ",\"move\":" + quoteJS(h.uci) + ",\"reply\":" + quoteJS(h.reply) +
          ",\"ply\":" + to_string(h.ply);
+}
+void trimGameArchive() {
+  vector<fs::path> logs;
+  for (const auto &entry : fs::directory_iterator(fs::current_path()))
+    if (entry.is_regular_file() && entry.path().extension() == ".jsonl")
+      logs.push_back(entry.path());
+  sort(logs.begin(), logs.end(), [](const fs::path &a, const fs::path &b) {
+    return a.filename().string() > b.filename().string();
+  });
+
+  constexpr size_t maxStoredHighlights = 8;
+  size_t kept = 0;
+  for (const auto &path : logs) {
+    if (kept == maxStoredHighlights) {
+      fs::remove(path);
+      continue;
+    }
+    ifstream input(path);
+    vector<string> highlights;
+    string line;
+    while (getline(input, line)) {
+      bool won = false;
+      auto scoreField = line.find("\"score\":");
+      if (scoreField != string::npos)
+        try {
+          won = stod(line.substr(scoreField + 8)) == 1;
+        } catch (const exception &) {
+        }
+      bool tagged =
+          line.find("\"highlight\":\"Sacrifice · rechecked\"") != string::npos ||
+          line.find("\"highlight\":\"Forced mate\"") != string::npos;
+      if (won && tagged && kept < maxStoredHighlights) {
+        highlights.push_back(line);
+        kept++;
+      }
+    }
+    if (highlights.empty()) {
+      fs::remove(path);
+      continue;
+    }
+    ofstream output(path.string() + ".tmp", ios::trunc);
+    for (const auto &record : highlights)
+      output << record << '\n';
+    output.close();
+    if (!output)
+      throw runtime_error("Could not trim game archive");
+    fs::rename(path.string() + ".tmp", path);
+  }
 }
 struct Outcome {
   double white;
@@ -470,6 +534,19 @@ int main(int argc, char **argv) {
               ",\"fingerprint\":" + quoteJS(argc > 4 ? argv[4] : "unspecified");
     Score score;
     Data fit, hold;
+    vector<pair<int, string>> archivedHighlights;
+    constexpr size_t maxHighlightsPerRun = 2;
+    auto retainHighlight = [&](string record, const Highlight &highlight,
+                               double score) {
+      if (score != 1 || highlight.kind.empty())
+        return;
+      int rank = highlight.kind.find("Sacrifice") != string::npos ? 2 : 1;
+      archivedHighlights.emplace_back(rank, std::move(record));
+      stable_sort(archivedHighlights.begin(), archivedHighlights.end(),
+                  [](const auto &a, const auto &b) { return a.first > b.first; });
+      if (archivedHighlights.size() > maxHighlightsPerRun)
+        archivedHighlights.pop_back();
+    };
     long long nodes = 0;
     auto started = Clock::now();
     string extra, decision = "Running";
@@ -482,7 +559,6 @@ int main(int argc, char **argv) {
       atomicWrite(id + ".json", record);
       cout << record << endl;
     };
-    ofstream games(id + ".jsonl");
     publish();
     try {
       set<string> used;
@@ -526,6 +602,7 @@ int main(int argc, char **argv) {
         };
         struct Done {
           string record;
+          Highlight highlight;
           Data fit, hold;
           long long nodes = 0;
           double score = 0;
@@ -561,6 +638,7 @@ int main(int argc, char **argv) {
             auto result = play(g, one, two, job.color, nullptr, budget,
                                job.held ? &done[index].hold : &done[index].fit, h,
                                localNodes, false, false);
+            done[index].highlight = h;
             done[index].nodes = localNodes;
             // play writes directly to the selected per-game data vector.
             double x = job.color > 0 ? result.white : 1 - result.white;
@@ -589,7 +667,7 @@ int main(int argc, char **argv) {
           nodes += done[i].nodes;
           fit.insert(fit.end(), done[i].fit.begin(), done[i].fit.end());
           hold.insert(hold.end(), done[i].hold.begin(), done[i].hold.end());
-          games << done[i].record << endl;
+          retainHighlight(done[i].record, done[i].highlight, done[i].score);
           publish();
         }
       } else {
@@ -632,17 +710,17 @@ int main(int argc, char **argv) {
                                train ? (held ? &hold : &fit) : nullptr, h, nodes,
                                classic, previous);
             double x = color > 0 ? result.white : 1 - result.white;
-            score.add(x);
+            score.add(x, pool ? anchor : 0);
             sum += x;
-            games << "{" << meta << ",\"game\":" << 2 * i + (color > 0 ? 1 : 2)
-                  << ",\"anchor\":" << anchor << ",\"color\":" << color
-                  << ",\"score\":" << x << ",\"reason\":" << quoteJS(result.reason)
-                  << ",\"opening\":" << quoteJS(startMoves)
-                  << ",\"moves\":" << quoteJS(g.moves)
-                  << ",\"held\":" << (train && held ? "true" : "false") << describe(h)
-                  << "}" << endl;
-            if (!games)
-              throw runtime_error("Game log write failed");
+            string record =
+                "{" + meta + ",\"game\":" + to_string(2 * i + (color > 0 ? 1 : 2)) +
+                ",\"anchor\":" + to_string(anchor) + ",\"color\":" + to_string(color) +
+                ",\"score\":" + to_string(x) + ",\"reason\":" + quoteJS(result.reason) +
+                ",\"opening\":" + quoteJS(startMoves) +
+                ",\"moves\":" + quoteJS(g.moves) +
+                ",\"held\":" + string(train && held ? "true" : "false") + describe(h) +
+                "}";
+            retainHighlight(std::move(record), h, x);
             if (color < 0 && !train)
               score.pairs.push_back({anchor, sum / 2});
             publish();
@@ -680,6 +758,15 @@ int main(int argc, char **argv) {
         decision = pass ? "Promoted" : "Champion retained";
         atomicWrite("screened", "");
       }
+      if (!archivedHighlights.empty()) {
+        ofstream games(id + ".jsonl", ios::trunc);
+        for (const auto &[_, record] : archivedHighlights)
+          games << record << '\n';
+        games.close();
+        if (!games)
+          throw runtime_error("Game highlight archive write failed");
+      }
+      trimGameArchive();
       publish();
     } catch (exception &e) {
       decision = "Failed";

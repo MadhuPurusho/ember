@@ -40,6 +40,8 @@ Ember's current trainer fits 13 interpretable evaluation weights from completed 
 - **Train from public PGN** imports standard PGN and SAN notation from a file selected in the app. Imports are limited to 2 MiB to keep memory use bounded. Completed-game outcomes are noisy training labels; they are not engine-strength ratings. Whole games are held out from fitting.
 - **Auto train** repeats training, quick check, and validation. If a PGN file has been selected, auto train uses that file; otherwise it uses self-play. A failed screen begins another candidate cycle. Stop ends the automatic cycle after stopping the current job.
 
+All training positions and game moves are processed in memory. After the run, Ember saves the fitted weights and summary counts. It keeps at most two winning highlight games from one run and eight highlight games across the whole local archive. Other complete games are discarded. PGN imports are read for fitting and are not copied into `Runs/`.
+
 Training creates a candidate. It does not replace the champion on its own. Quick check screens it in 24 paired games. Candidates that pass play 128 validation games against the current champion. Ember promotes a candidate only when the approximate 95% lower confidence bound on its Elo difference is above zero. This conservative gate can reject a candidate even when its point estimate is positive.
 
 ### Shared community training
@@ -130,13 +132,13 @@ The command-line trainer and app share the same run folder and `active.lock`; do
 | `scripts/share-candidate.sh` | Creates a fork branch and pull request after local promotion. |
 | `tools/Icon.swift` | Generates the macOS app icon. |
 | `opponents/stockfish/` | Stockfish setup notes and license text; the executable is intentionally not tracked. |
-| `Runs/` | Local run summaries, game logs, candidate weights, champion marker, and benchmark history. |
+| `Runs/` | Local run summaries, candidate weights, champion marker, and a capped highlight archive. |
 
 ### Run records
 
-Each run writes a JSON summary and a JSONL game log. Training runs that fit weights also write a `.weights` file and metadata tying the candidate to its parent champion and build. `candidate`, `screened`, and `champion` are small marker files used by the app and runner.
+Each run writes a small JSON summary. Pool summaries store per-opponent W/D/L totals, so the benchmark dashboard does not need full game logs. Training runs also write a `.weights` file and metadata tying the candidate to its parent champion and build. `candidate`, `screened`, and `champion` are small marker files used by the app and runner. Only the capped highlight archive contains full move lists.
 
-`Runs/`, `build/`, and `Ember.app/` are local generated state and are excluded from Git. A fresh checkout starts with an empty `Runs/`; the app seeds it with the checked-in community champion and checks GitHub for a newer approved version. Existing run history is not needed to build or run the source project.
+`Runs/`, `build/`, and `Ember.app/` are local generated state and are excluded from Git. The app trims older game logs on startup and moves any available per-preset totals into small pool summaries before pruning. A fresh checkout starts with an empty `Runs/`; the app seeds it with the checked-in community champion and checks GitHub for a newer approved version. Existing run history is not needed to build or run the source project.
 
 ## Engine design and current limitations
 
