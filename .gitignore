@@ -1,0 +1,14 @@
+# Local builds and bundled app products
+/build/
+/Ember.app/
+
+# Training history, games, candidates, and locally selected PGN imports
+/Runs/
+*.pgn
+*.pgn.zst
+
+# Locally installed Stockfish executable (retain upstream notes and license)
+/opponents/stockfish/stockfish-macos-m1-apple-silicon
+
+# macOS metadata
+.DS_Store
