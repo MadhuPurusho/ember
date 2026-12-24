@@ -246,7 +246,7 @@ struct CommunityChampion: Decodable {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [script.path, id, runsDirectory.path, appRoot.path]
+        process.arguments = [script.path, id, runsDirectory.path]
         process.standardOutput = output
         process.standardError = output
         do {

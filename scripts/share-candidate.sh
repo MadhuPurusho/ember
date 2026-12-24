@@ -4,10 +4,9 @@ set -euo pipefail
 repo_slug="MadhuPurusho/ember"
 run_id="${1:-}"
 runs_directory="${2:-}"
-repo_root="${3:-}"
 
-if [[ -z "$run_id" || -z "$runs_directory" || -z "$repo_root" ]]; then
-  echo "Usage: share-candidate.sh RUN_ID RUNS_DIRECTORY REPOSITORY_ROOT" >&2
+if [[ -z "$run_id" || -z "$runs_directory" ]]; then
+  echo "Usage: share-candidate.sh RUN_ID RUNS_DIRECTORY" >&2
   exit 2
 fi
 for command_name in gh git python3; do
@@ -37,8 +36,6 @@ else
   gh repo view "$push_repo" >/dev/null
 fi
 
-git -C "$repo_root" fetch --no-tags "https://github.com/$repo_slug.git" main
-base_sha="$(git -C "$repo_root" rev-parse FETCH_HEAD)"
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/ember-candidate.XXXXXX")"
 worktree="$temporary/worktree"
 title="Trained engine candidate $run_id"
@@ -50,12 +47,13 @@ if [[ -n "$existing" ]]; then
 fi
 branch="candidate-${login}-${run_id}-$(date +%s)"
 cleanup() {
-  git -C "$repo_root" worktree remove --force "$worktree" >/dev/null 2>&1 || true
-  git -C "$repo_root" branch -D "$branch" >/dev/null 2>&1 || true
   rm -rf "$temporary"
 }
 trap cleanup EXIT
-git -C "$repo_root" worktree add --detach "$worktree" "$base_sha" >/dev/null
+git clone --quiet --no-checkout "https://github.com/$repo_slug.git" "$worktree"
+git -C "$worktree" fetch --quiet --no-tags origin main
+base_sha="$(git -C "$worktree" rev-parse FETCH_HEAD)"
+git -C "$worktree" checkout --quiet --detach "$base_sha"
 git -C "$worktree" switch -c "$branch" >/dev/null
 
 candidate_file="$temporary/champion.json"
