@@ -1,24 +1,40 @@
 {
   "schema_version": 1,
-  "version": "community-1",
-  "parent_version": null,
+  "version": "candidate-1798254018170",
+  "parent_version": "community-1",
   "weights": [
-    334,
-    350,
-    494,
-    961,
-    8.5,
-    6.5,
-    -9.5,
-    1.5,
-    29.5,
-    16.5,
-    8.5,
-    2.5,
-    14.5
+    288.34757751486654,
+    291.61637034013273,
+    451.8205962942131,
+    927.2712981047824,
+    6.507829333492224,
+    1.8379797375586102,
+    -9.544681710187296,
+    2.89965349824974,
+    43.07643504558172,
+    14.960418738512058,
+    3.041784336247903,
+    1.198375361294395,
+    6.043654213292366
   ],
-  "origin": {
-    "kind": "initial-local-champion",
-    "description": "Seed weights from the existing local best before community candidate testing was added."
+  "submission": {
+    "training_run": "1798254018170",
+    "training_mode": "train",
+    "local_validation": {
+      "id": "1798254039955",
+      "build": "Ember 1.0 \u00b7 d872036532",
+      "machine": "arm64 / Darwin 27.0.0 / 15 CPUs",
+      "opponent": "Champion",
+      "budget": 12000,
+      "wins": 262,
+      "draws": 83,
+      "losses": 167,
+      "total": 512,
+      "rating": 65,
+      "low": 22,
+      "high": 109,
+      "state": "Promoted"
+    },
+    "note": "Local evidence is informational; the repository reruns paired validation before merge."
   }
 }
